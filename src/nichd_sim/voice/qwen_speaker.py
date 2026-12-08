@@ -68,11 +68,20 @@ class QwenSpeaker:
             command = command or [str(python or find_python(ENV_VAR, ENV_DIR)), "-I", str(WORKER)]
             self._worker = WorkerProcess(command, name="Qwen3-TTS")
 
+    backend: str | None = None
+    """`fast` or `reference`, as reported by the worker (None until its first answer)."""
+
+    def warm(self) -> str | None:
+        """Load the model and this voice now (~15 s), so the first reply of the interview does not wait."""
+        self.backend = self._worker.request({"warmup": True, **self._ref}).get("backend")
+        return self.backend
+
     def synthesize(self, text: str, *, rate: float = 1.0) -> Audio:
         """Seeded by the voice and the text: the same reply always sounds the same (replayable audio)."""
         seed = zlib.crc32(f"{self.voice}\x1f{text}".encode())
         resp = self._worker.request({"text": text, "rate": rate, "seed": seed, **self._ref})
         self.sample_rate = resp["sample_rate"]
+        self.backend = resp.get("backend", self.backend)
         samples = array("h")
         samples.frombytes(base64.b64decode(resp["audio"]))
         return Audio(self.sample_rate, samples)

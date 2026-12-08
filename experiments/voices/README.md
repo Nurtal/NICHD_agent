@@ -26,11 +26,15 @@ choisie dans une banque de 6 voix (fille ou garçon, par tranche d'âge du moteu
 uv venv --python 3.11 $E/qwen
 VIRTUAL_ENV=$E/qwen uv pip install "qwen-tts==0.1.1" soundfile librosa
 VIRTUAL_ENV=$E/qwen uv pip install --reinstall torch torchaudio --index-url https://download.pytorch.org/whl/cu126
+VIRTUAL_ENV=$E/qwen uv pip install "faster-qwen3-tts==0.3.1"   # facultatif : même voix, ~6× plus rapide
 ```
 
 Le modèle `Qwen/Qwen3-TTS-12Hz-1.7B-Base` (~4 Go) est téléchargé au premier lancement. Il occupe environ 5 Go
 de mémoire graphique en float16. Sur une TITAN RTX, une réponse courte prend 2 à 5 s et une longue
-(une dizaine de secondes de parole) environ 15 s. La variable `NICHD_QWEN_PYTHON` remplace le chemin de cet environnement. Sans
+(une dizaine de secondes de parole) environ 15 s. Avec `faster-qwen3-tts` (graphes CUDA,
+backend `fast` choisi d'office sur GPU), il faut 0,4 s de calcul par seconde de parole au lieu de 2,5 s :
+2 à 4 s pour une réponse (docs/evaluations/latence.md). `NICHD_QWEN_BACKEND=reference` revient à qwen-tts seul.
+Prendre la 0.3.1 : les versions suivantes exigent transformers 5. La variable `NICHD_QWEN_PYTHON` remplace le chemin de cet environnement. Sans
 cet environnement, on retombe sur Kokoro, puis sur `tone` ; le mode texte n'a besoin d'aucun des deux.
 
 Modèles téléchargés au premier lancement dans le cache Hugging Face : `hexgrad/Kokoro-82M` (~330 Mo),

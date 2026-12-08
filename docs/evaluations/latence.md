@@ -2,18 +2,22 @@
 
 Mesure : `experiments/latency/run.py`. 29 répliques de l'interviewer (s01, s08), dites par la voix adulte Kokoro, puis toute la chaîne : Whisper, classifieur, moteur, réalisateur, filtre, voix de l'enfant. Les étapes s'enchaînent comme en direct. « Jusqu'au premier son » est la somme du calcul ; le silence que le moteur prévoit avant que l'enfant parle (diction) n'y est pas compté.
 
-| Étape | base (méd. / p95) | cascade (méd. / p95) |
-|---|---|---|
-| Transcription (Whisper large-v3) | 0.4 s / 0.5 s | 0.5 s / 0.6 s |
-| Classification | 10.9 s / 40.1 s | 4.1 s / 59.4 s |
-| Réalisation (avec filtre et reprise) | 1.6 s / 2.1 s | 1.8 s / 2.5 s |
-| Synthèse de la voix | 8.7 s / 16.7 s | 10.1 s / 23.0 s |
-| Recalage des pauses et ambiance | 0.3 s / 0.7 s | 0.4 s / 0.9 s |
-| **Jusqu'au premier son** | 25.0 s / 53.4 s | 22.9 s / 80.5 s |
+| Étape | base (méd. / p95) | cascade (méd. / p95) | voix-rapide (méd. / p95) |
+|---|---|---|---|
+| Transcription (Whisper large-v3) | 0.4 s / 0.5 s | 0.5 s / 0.6 s | 0.4 s / 0.6 s |
+| Classification | 10.9 s / 40.1 s | 4.1 s / 59.4 s | 3.6 s / 50.0 s |
+| Réalisation (avec filtre et reprise) | 1.6 s / 2.1 s | 1.8 s / 2.5 s | 1.5 s / 2.1 s |
+| Synthèse de la voix | 8.7 s / 16.7 s | 10.1 s / 23.0 s | 2.3 s / 4.3 s |
+| Recalage des pauses et ambiance | 0.3 s / 0.7 s | 0.4 s / 0.9 s | 0.3 s / 0.9 s |
+| **Jusqu'au premier son** | 25.0 s / 53.4 s | 22.9 s / 80.5 s | 9.1 s / 56.7 s |
+| Voix entendue, silence prévu ajouté au calcul | 27.2 s / 55.8 s | 25.1 s / 82.5 s | 10.9 s / 59.1 s |
+| **Voix entendue, silence prévu absorbé par le calcul** | 25.0 s / 53.4 s | 22.9 s / 80.5 s | 9.1 s / 56.7 s |
 
 **base** — modèle `qwen3.8:latest`, réflexion `medium`. Démarrage à froid : chargement du LLM 0.5 s, chargement de Whisper 3.9 s, chargement de la voix (QwenSpeaker) 15.7 s. Silence prévu avant la parole : médiane 1863 ms. Invite du classifieur : 9298–9541 jetons (qwen3.8:latest contexte 32768). Replis du réalisateur : 1 / 29. GPU pendant la mesure : 19908 MiB / 11651 MiB.
 
 **cascade** — modèle `qwen3.8:latest`, réflexion `cascade`. Démarrage à froid : chargement du LLM 12.9 s, chargement de Whisper 6.4 s, chargement de la voix (QwenSpeaker) 22.0 s. Silence prévu avant la parole : médiane 1863 ms. Invite du classifieur : 9300–9543 jetons (qwen3.8:latest contexte 32768). Replis du réalisateur : 0 / 29. GPU pendant la mesure : 19628 MiB / 11898 MiB.
+
+**voix-rapide** — modèle `qwen3.8:latest`, réflexion `cascade`, voix Qwen `fast`. Démarrage à froid : chargement du LLM 9.8 s, chargement de Whisper 3.7 s, chargement de la voix (QwenSpeaker) 20.1 s. Silence prévu avant la parole : médiane 1863 ms. Invite du classifieur : 9300–9543 jetons (qwen3.8:latest contexte 32768). Replis du réalisateur : 0 / 29. GPU pendant la mesure : 20388 MiB / 12007 MiB.
 
 ## Constats
 
@@ -70,3 +74,35 @@ Mesure de référence du 2026-11-23 (`base`), avec les GPU presque libres (un au
     Il faudrait un second emplacement Ollama (`OLLAMA_NUM_PARALLEL`). C'est un réglage du serveur partagé, à décider
     avec ses utilisateurs.
   - **Un modèle plus petit pour la seconde passe** : il faudrait le télécharger, ce qui demande ton accord.
+
+### Lot L2 : la voix plus tôt (`voix-rapide`)
+
+- **Moteur de voix plus rapide.** [faster-qwen3-tts](https://pypi.org/project/faster-qwen3-tts/0.3.1/) 0.3.1
+  (MIT). C'est le même modèle Qwen3-TTS 1.7B, avec les mêmes poids et la même voix de la banque, mais le décodage
+  est rejoué depuis des graphes CUDA capturés. C'est le backend `fast` du worker, choisi par défaut quand il est
+  installé ; `NICHD_QWEN_BACKEND=reference` revient à qwen-tts seul.
+  - Mesurée seule, GPU au repos, sur 10 réponses de 1 à 7 s de parole : 0,41 s de calcul par seconde de parole
+    contre 2,55 s, soit environ 6 fois plus vite. Le mode flux donne le premier morceau en 0,48 s.
+  - Mémoire graphique : 4,6 Gio au plus, comme avant.
+  - Whisper relit sans faute les 10 réponses dans les deux modes.
+- **Préchauffage.** `warm_up(speaker, listener)` charge Qwen (graphes compris) et Whisper avant l'entretien.
+  Cela coûte environ 20 s une fois, au lieu de les payer au premier échange. `nichd-sim converse` l'appelle.
+- **Pas de rendu par morceaux.** Le plan prévoyait de couper la réponse aux pauses et de jouer le premier morceau
+  pendant que le suivant se synthétise. Avec le backend rapide, la réponse entière se synthétise en 2,3 s en
+  médiane (4,3 s au p95). J'ai donc gardé le rendu natif en un seul passage, qui sonne mieux et garde les pauses
+  recalées sur le plan du moteur. Le mode flux reste disponible pour le lot L3 si le délai l'exige.
+- **Résultat en entretien** (tableau ci-dessus) :
+  - la voix passe de 10,1 s à 2,3 s en médiane ;
+  - le premier son arrive en 9,1 s au lieu de 22,9 s ;
+  - la classification devient l'étape la plus lourde, et de loin : 3,6 s en médiane, mais de 14 à 54 s sur les
+    6 tours qui escaladent.
+- **Silence prévu absorbé.** Si le calcul se loge dans le silence que le moteur prévoit avant la parole, au lieu
+  de s'y ajouter, l'enfant est entendu en 9,1 s au lieu de 10,9 s. Le calcul (5,7 s au minimum) dépasse toujours
+  ce silence (1,9 s en médiane) : l'enfant parle donc dès que la voix est prête. Le lecteur en direct (lot L3) devra
+  raccourcir d'autant le silence de tête.
+- **Objectif non atteint.** Le plan visait 5 s jusqu'au premier son ; on est à 9,1 s. Ce qui reste : transcription
+  0,4 s, classification 3,6 s, réalisation 1,5 s, voix 2,3 s. Le gros des écarts vient des escalades du classifieur
+  (pistes au lot L1 : préparer la réponse pendant la seconde passe, ou un modèle plus petit).
+- **Écoute à l'aveugle** (`experiments/voices/v2/listening/build_backend_listening.py`, version `l2-1`) : 10
+  réponses réelles de Léo et d'Emma, rendues par toute la chaîne avec les deux backends et la même graine. Critère
+  d'acceptation : pas plus d'un point de naturel perdu. **En attente d'écoute.**

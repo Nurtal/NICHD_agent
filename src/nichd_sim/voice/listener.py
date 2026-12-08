@@ -63,6 +63,10 @@ class WhisperListener:
         })
         return Transcript(resp["text"], [Word(w, s, e) for w, s, e in resp["words"]])
 
+    def warm(self) -> None:
+        """Load Whisper now (a few seconds) rather than on the learner's first utterance."""
+        self.transcribe(Audio.silence(16000, 500))
+
     def close(self) -> None:
         self._worker.close()
 
