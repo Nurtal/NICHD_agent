@@ -53,6 +53,15 @@ def make_speaker(name: str | None = None, child: ChildProfile | None = None) -> 
     return factory(child)
 
 
+def warm_up(*parts: object) -> None:
+    """Load the voice models before the interview (those that can: Qwen, Whisper), so that the first exchange
+    does not pay for it. Live fluency, lot L2."""
+    for part in parts:
+        warm = getattr(part, "warm", None)
+        if callable(warm):
+            warm()
+
+
 __all__ = [
     "SPEAKERS",
     "Audio",
@@ -70,4 +79,5 @@ __all__ = [
     "render_speech",
     "voice_bank",
     "voice_for",
+    "warm_up",
 ]

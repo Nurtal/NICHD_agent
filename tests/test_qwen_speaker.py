@@ -10,10 +10,12 @@ from nichd_sim.evaluation import load_scenarios
 from nichd_sim.voice import (
     QwenSpeaker,
     SpeakerError,
+    ToneSpeaker,
     make_speaker,
     render_speech,
     voice_bank,
     voice_for,
+    warm_up,
 )
 from nichd_sim.voice.qwen_speaker import BANK, DEFAULT_VOICE
 from nichd_sim.voice.render import NATIVE_STYLE, style_for
@@ -23,6 +25,8 @@ import base64, json, math, sys
 from array import array
 for line in sys.stdin:
     req = json.loads(line)
+    if req.get("warmup"):
+        print(json.dumps({"ready": True, "backend": "fast", "echo": req}), flush=True); continue
     if req["text"] == "boom":
         print(json.dumps({"error": "ValueError: boom"}), flush=True); continue
     sr, out = 24000, array("h")
@@ -31,7 +35,8 @@ for line in sys.stdin:
             out.extend([0] * (sr * 250 // 1000))  # the voice's own pause: 250 ms
         n = sr * (45 * len(piece) + req["seed"] % 7) // 1000
         out.extend(int(6000 * math.sin(2 * math.pi * 300 * i / sr)) for i in range(n))
-    print(json.dumps({"sample_rate": sr, "audio": base64.b64encode(out.tobytes()).decode(), "echo": req}), flush=True)
+    print(json.dumps({"sample_rate": sr, "audio": base64.b64encode(out.tobytes()).decode(), "echo": req,
+                      "backend": "fast"}), flush=True)
 '''
 
 
@@ -108,3 +113,12 @@ def test_make_speaker_picks_the_childs_voice(monkeypatch):
 def test_bank_metadata_is_valid_json():
     data = json.loads((BANK / "voices.json").read_text(encoding="utf-8"))
     assert all("instruct" in v and "Qwen3-TTS" in v.get("source", "") for v in data.values())
+
+
+def test_warm_up_loads_the_voice_before_the_interview_and_reports_the_backend(fake_qwen):
+    assert fake_qwen.backend is None
+    warm_up(fake_qwen, ToneSpeaker())  # speakers without a model are skipped
+    assert fake_qwen.backend == "fast"
+    req = fake_qwen._worker.request({"warmup": True, **fake_qwen._ref})["echo"]
+    assert req["ref_text"] == voice_bank()["garcon_10_12"]["ref_text"]  # this voice's clone prompt is built
+    assert fake_qwen.synthesize("Oui.").samples and fake_qwen.backend == "fast"

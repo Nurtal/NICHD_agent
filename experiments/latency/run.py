@@ -5,7 +5,8 @@
 Each interviewer line of scripts/*.txt is spoken by the adult Kokoro voice, then goes through the whole chain:
 Whisper → classifier → engine → realizer → output filter → child voice (synthesis + pause re-timing).
 Stages run one after the other, as in a live turn. Time to first sound = sum of the compute stages (the child's
-planned silence before speaking is part of the simulation and is reported apart).
+planned silence before speaking is part of the simulation and is reported apart). « Heard » = when the child's voice
+starts: compute + planned silence, or max(compute, planned silence) when the compute is spent inside it (lot L2).
 
 Shared GPUs: one LLM only (the classifier's model also realizes), unloaded at the end."""
 
@@ -31,7 +32,7 @@ from nichd_sim.voice.listener import WhisperListener
 HERE = Path(__file__).parent
 SCRIPTS = sorted((HERE / "scripts").glob("*.txt"))
 NOTES = "## Constats"  # hand-written section of the report, kept when the tables are rewritten
-STAGES = ["stt", "classification", "realization", "synthesis", "render", "first_sound"]
+STAGES = ["stt", "classification", "realization", "synthesis", "render", "first_sound", "heard_naive", "heard_after"]
 LABELS = {
     "stt": "Transcription (Whisper large-v3)",
     "classification": "Classification",
@@ -39,7 +40,10 @@ LABELS = {
     "synthesis": "Synthèse de la voix",
     "render": "Recalage des pauses et ambiance",
     "first_sound": "**Jusqu'au premier son**",
+    "heard_naive": "Voix entendue, silence prévu ajouté au calcul",
+    "heard_after": "**Voix entendue, silence prévu absorbé par le calcul**",
 }
+COMPUTE = STAGES[:5]
 
 
 class TimedSpeaker:
@@ -116,14 +120,16 @@ def main() -> None:
     cold["chargement du LLM"] = time.perf_counter() - t
     with WhisperListener() as listener:
         t = time.perf_counter()
-        listener.transcribe(Audio.read_wav(next(clips_dir.glob("*.wav"))))
+        listener.warm()
         cold["chargement de Whisper"] = time.perf_counter() - t
+        backend = None
         for scen, lines in scripts.items():
             sc = load_scenario(Path("scenarios") / f"{scen}.yaml")
             speaker = make_speaker(args.speaker, sc.child_profile)
             timed = TimedSpeaker(speaker)
             t = time.perf_counter()
-            timed.synthesize("Oui.")
+            warm = getattr(speaker, "warm", None)
+            backend = warm() if callable(warm) else None
             cold.setdefault(f"chargement de la voix ({type(speaker).__name__})", time.perf_counter() - t)
             clf = LLMClassifier(client, think=parse_think(args.think))
             session = Session(sc, clf, LLMRealizer(client, seed=args.seed), seed=args.seed)
@@ -150,7 +156,8 @@ def main() -> None:
                     "audio_ms": rendered.audio.duration_ms if rendered else 0,
                     "fallback": res.fallback_used, "meta": meta,
                 }
-                row["first_sound"] = sum(row[k] for k in STAGES[:-1])
+                row["first_sound"] = sum(row[k] for k in COMPUTE)
+                fill_heard(row)
                 rows.append(row)
                 print(f"{scen} {i:2d}  " + "  ".join(f"{k[:5]} {row[k]:5.1f}" for k in STAGES), flush=True)
             gpu_seen.append(gpu())
@@ -162,6 +169,7 @@ def main() -> None:
 
     out = results / f"{args.label}.json"
     out.write_text(json.dumps({"label": args.label, "model": args.model, "think": args.think, "cold_s": cold,
+                               "voice_backend": backend, "order": len(list(results.glob("*.json"))),
                                "ollama_ps": ps, "gpu": gpu_seen, "rows": rows}, ensure_ascii=False, indent=1),
                    encoding="utf-8")
     print(f"→ {out}")
@@ -169,7 +177,17 @@ def main() -> None:
         write_report(args.out)
 
 
+def fill_heard(row: dict) -> None:
+    """When the child's voice is heard after the question: the planned silence comes after the compute
+    (`heard_naive`) or the compute is spent inside it (`heard_after`, lot L2)."""
+    onset = (row["onset_ms"] or 0) / 1000
+    row["heard_naive"] = row["first_sound"] + onset
+    row["heard_after"] = max(row["first_sound"], onset)
+
+
 def summary(rows: list[dict]) -> dict[str, tuple[float, float]]:
+    for r in rows:  # runs measured before lot L2 did not store it
+        fill_heard(r)
     return {k: (st.median(r[k] for r in rows), quantile([r[k] for r in rows], 0.95)) for k in STAGES}
 
 
@@ -191,7 +209,8 @@ def write_report(path: Path) -> None:
         onset = [x["onset_ms"] for x in r["rows"] if x["onset_ms"] is not None]
         toks = [x["meta"].get("prompt_eval_count") for x in r["rows"] if x["meta"].get("prompt_eval_count")]
         ctx = ", ".join(f"{m['name']} contexte {m.get('context_length', '?')}" for m in r.get("ollama_ps", []))
-        lines += [f"**{r['label']}** — modèle `{r['model']}`, réflexion `{r['think']}`. "
+        voice = f", voix Qwen `{r['voice_backend']}`" if r.get("voice_backend") else ""
+        lines += [f"**{r['label']}** — modèle `{r['model']}`, réflexion `{r['think']}`{voice}. "
                   f"Démarrage à froid : " + ", ".join(f"{k} {v:.1f} s" for k, v in r["cold_s"].items()) + ". "
                   f"Silence prévu avant la parole : médiane {st.median(onset):.0f} ms. "
                   + (f"Invite du classifieur : {min(toks)}–{max(toks)} jetons ({ctx}). " if toks else "")
