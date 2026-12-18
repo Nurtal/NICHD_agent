@@ -113,6 +113,17 @@ class RenderedSpeech:
         first = next((s for s in self.timeline if s.kind == ChunkKind.SPEECH), None)
         return first.start_ms if first else self.audio.duration_ms
 
+    def started_late(self, ms: int) -> RenderedSpeech:
+        """The reply as heard when it can only start `ms` after the question ended (compute time, live): that
+        time is taken from the planned silence before the first word, never from the speech itself."""
+        cut = max(0, min(ms, self.onset_ms))
+        if not cut:
+            return self
+        n = round(self.audio.sample_rate * cut / 1000)
+        audio = Audio(self.audio.sample_rate, self.audio.samples[n:])
+        spans = [Span(s.kind, max(0, s.start_ms - cut), max(0, s.end_ms - cut), s.text) for s in self.timeline]
+        return RenderedSpeech(audio, [s for s in spans if s.end_ms > s.start_ms])
+
 
 def style_for(speaker: Speaker) -> RenderStyle:
     """A speaker that says the whole reply in one go (`native = True`, e.g. Qwen3-TTS) gets the native

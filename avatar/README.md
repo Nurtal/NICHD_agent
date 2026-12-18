@@ -27,6 +27,36 @@ Options d'URL :
 Sans `--voice`, la chronologie est estimée (environ 65 ms par caractère, silences exacts) et l'avatar reste
 muet.
 
+## En direct : parler à l'enfant
+
+```bash
+# clavier seulement (LLM pour classer et faire parler l'enfant, sans voix)
+uv run nichd-sim live scenarios/s08_violences_maison_secret.yaml
+# avec la voix de l'enfant et le micro (Whisper) ; préchauffage d'environ 30 s au lancement
+uv run nichd-sim live scenarios/s08_violences_maison_secret.yaml --voice
+# puis ouvrir http://127.0.0.1:8600/?live=1 (par le tunnel SSH)
+```
+
+![Entretien en direct, vue user](../docs/presentation/img/avatar-direct-user.png)
+
+- **Parler à l'enfant.** On tape sa question (Entrée), ou on **maintient** le bouton 🎤 pour parler. Le
+  navigateur accepte le micro parce que la page est servie sur `localhost`. Pendant que l'enfant « réfléchit »,
+  la question reste affichée.
+- **Laisser un silence.** « Attendre » laisse l'enfant poursuivre. Le silence le fait aussi tout seul, une fois
+  par question, si on ne tape rien pendant le temps d'attente du moteur (`wait_turn_ms`).
+- **Terminer.** « Terminer » ouvre le bilan.
+- **Suivi du protocole.** Il se met à jour à chaque tour, sans rien dévoiler. Seule l'entrée du tour courant est
+  envoyée, et sur un scénario à faits cachés le compteur reste à `? / N` jusqu'au bilan.
+- **Vue dev.** On y suit les étapes du moteur pendant le calcul, et la carte du système de chaque tour.
+- **Temps de calcul.** Il se loge dans le silence que le moteur prévoit avant la réponse de l'enfant, au lieu de
+  s'y ajouter. L'audio est raccourci d'autant, sans jamais couper la parole (`RenderedSpeech.started_late`).
+- **Le serveur.** Un seul port pour la page et le WebSocket `/live`. Il écoute sur 127.0.0.1 et mène un
+  entretien à la fois. Le protocole est décrit en tête de `src/nichd_sim/live.py`.
+- **Ce qui reste après.** Chaque entretien laisse un export ordinaire dans `avatar_sessions/live-<session>/` :
+  journal, `performance.json`, `coaching.json`, audio et cartes. Il se rejoue (`nichd-sim avatar
+  avatar_sessions/live-<session>`) et s'enregistre en vidéo comme les autres. Le journal se rejoue à l'identique
+  (`nichd-sim replay`).
+
 ## Vue user : l'entretien
 
 L'enfant est assis dans une salle d'audition adaptée aux mineurs (« salle Mélanie »), construite en three.js sans
@@ -91,6 +121,7 @@ Voix :
 | `debug.js` | axe du regard, surbrillance, halo (vue dev) |
 | `coaching.js` | suivi du protocole et bilan (vue user) |
 | `main.js` | chargement des données, vues, horloge (audio ou interne), enchaînement des tours |
+| `live.js` | mode en direct : WebSocket, bouton micro (`MediaRecorder`) ; serveur : `src/nichd_sim/live.py` |
 | `record_demo.py` | enregistre une vidéo du rejeu avec la voix (`--mode user` ou `dev`, Playwright + ffmpeg) |
 
 ## Enregistrer une vidéo
@@ -108,6 +139,7 @@ lent, pour la même vidéo. Compter environ 3 fois la durée du rejeu sur le GPU
 
 ## Suite (ADR 0004)
 
-1. Direct par WebSocket.
+1. ~~Direct par WebSocket~~ : fait, `nichd-sim live` (ci-dessus). Pas encore d'interruption de l'enfant en
+   pleine phrase (barge-in) en direct.
 2. WebXR.
 3. Vrai modèle 3D à la place de l'enfant stylisé, avec le même contrat.

@@ -3,7 +3,8 @@
 //   dev:  gaze axis, highlighted body parts, cue legend and system map (debug channel, --debug-map).
 // URL options: ?mode=user|dev, ?map=1 (implies dev), ?turn=N (start turn), ?autoplay=0,
 // ?at=ms (freeze the reply at that time: screenshots), ?start=1, ?debrief=1 (open the debrief),
-// ?clock=manual (frame-by-frame recording: no animation loop, no sound, window.__avatar.advance(ms) steps time).
+// ?clock=manual (frame-by-frame recording: no animation loop, no sound, window.__avatar.advance(ms) steps time),
+// ?live=1 (served by `nichd-sim live`: the learner talks to the child, turns arrive one by one, see live.js).
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { buildChild, buildScene } from "./figure.js";
@@ -11,11 +12,13 @@ import { buildRoom } from "./room.js";
 import { Animator, FAMILY_COLOR, cuePartsLabel, targetsFor } from "./cues.js";
 import { DevOverlay } from "./debug.js";
 import { CoachPanel } from "./coaching.js";
+import { LiveLink, PushToTalk } from "./live.js";
 
 const QUESTION_MS = 1600; // the interviewer's question shown before the reply's timeline starts
 const GAP_MS = 1400; // after the reply, before the next turn (autoplay)
 
 const params = new URLSearchParams(location.search);
+const live = params.get("live") === "1";
 const manual = params.get("clock") === "manual";
 let virtualNow = 0; // ms, manual clock
 const clock = () => (manual ? virtualNow : performance.now());
@@ -36,10 +39,27 @@ async function optionalJson(url) {
   } catch { return null; }
 }
 
-const perf = await (await fetch("/session/performance.json")).json();
+let link = null, perf, maps, coachingData, base = "/session/";
+if (live) {
+  document.body.classList.add("live");
+  try {
+    link = await LiveLink.open(liveHandlers());
+  } catch (e) {
+    $("startbtn").disabled = true;
+    $("startbtn").textContent = e.message;
+    throw e;
+  }
+  const h = link.hello;
+  base = h.files;
+  perf = { child: h.child, scenario_id: h.scenario_id, turns: [] };
+  maps = {};
+  coachingData = { ...h.coaching, turns: [], debrief: null };
+} else {
+  perf = await (await fetch("/session/performance.json")).json();
+  maps = await optionalJson("/session/debug/maps.json"); // {turn: [classified, decided, done]}
+  coachingData = await optionalJson("/session/coaching.json");
+}
 document.title = `Avatar — ${perf.child.name}, ${perf.child.age} ans`;
-const maps = await optionalJson("/session/debug/maps.json"); // {turn: [classified, decided, done]}
-const coachingData = await optionalJson("/session/coaching.json");
 const coach = coachingData ? new CoachPanel(coachingData, perf.turns, $) : null;
 
 const state = {
@@ -64,7 +84,7 @@ function mapOn() { return state.mode === "dev" && state.map && maps != null; }
 function showMap(step) { // 0 classified, 1 decided, 2 done
   if (!mapOn() || state.phase === "idle") return;
   const files = maps[String(turn().turn)];
-  if (files) $("map").src = `/session/debug/${files[Math.min(step, files.length - 1)]}`;
+  if (files) $("map").src = `${base}debug/${files[Math.min(step, files.length - 1)]}`;
 }
 
 function applyView() {
@@ -132,7 +152,7 @@ function startReply() {
   else coach?.endReply(state.index);
   state.replies.push({ turn: t.turn, audio: t.audio, at: state.phaseStart });
   if (t.audio && state.frozenAt == null && !manual) {
-    state.audio = new Audio(`/session/${t.audio}`);
+    state.audio = new Audio(`${base}${t.audio}`);
     state.audio.play().catch(() => { state.audio = null; }); // no sound: the internal clock still runs
   }
 }
@@ -177,7 +197,8 @@ function frame(now) {
       coach?.endReply(state.index);
     }
   }
-  if (state.phase === "gap" && state.playing && now - state.phaseStart > GAP_MS) {
+  if (live) liveTick(now);
+  else if (state.phase === "gap" && state.playing && now - state.phaseStart > GAP_MS) {
     if (state.index < perf.turns.length - 1) startTurn(state.index + 1);
     else finish();
   }
@@ -207,6 +228,7 @@ $("play").onclick = () => {
 };
 function begin() {
   $("start").style.display = "none";
+  if (live) { $("say").focus(); return; }
   startTurn(state.index);
   if (params.get("debrief") === "1") coach?.showDebrief();
 }
@@ -220,3 +242,73 @@ $("modebtn").onclick = () => {
 applyView();
 if (state.frozenAt != null || params.get("start") === "1") begin();
 if (!manual) requestAnimationFrame(frame);
+
+// -- live mode ------------------------------------------------------------------------
+
+const liveState = { autoWaitAt: null, autoWaited: false };
+
+function liveHandlers() {
+  return {
+    onBusy(busy, msg) {
+      for (const id of ["say", "send", "ptt", "wait", "end"]) $(id).disabled = busy;
+      if (busy && msg.type !== "end") {
+        liveState.autoWaitAt = null;
+        if (msg.type !== "wait") liveState.autoWaited = false;
+        $("question").textContent = msg.type === "say" ? msg.text : msg.type === "wait" ? "(silence)" : "…";
+        $("qtag").replaceChildren();
+        $("qalerts").replaceChildren();
+        $("stage").textContent = "";
+        $("subtitle").innerHTML = "";
+        $("livestatus").textContent = "L'enfant réfléchit…";
+      }
+      if (!busy) { $("livestatus").textContent = ""; $("say").focus(); }
+    },
+    onStep(step, label) { if (state.mode === "dev") $("livestatus").textContent = label; },
+    onHeard(text) { $("question").textContent = text || "(rien entendu)"; },
+    onTurn(m) {
+      perf.turns.push(m.turn);
+      maps[String(m.turn.turn)] = m.maps;
+      coach?.addTurn(m.coaching);
+      startTurn(perf.turns.length - 1);
+      startReply(); // the question was already on screen while the child was thinking
+    },
+    onDebrief(m) {
+      coachingData.debrief = m.debrief;
+      for (const id of ["say", "send", "ptt", "wait", "end"]) $(id).disabled = true;
+      $("livestatus").textContent = `Entretien terminé — rejouable : nichd-sim avatar ${m.export}`;
+      state.done = true;
+      if (coach) { state.mode = "user"; applyView(); coach.showDebrief(); }
+    },
+    onError(message) { $("livestatus").textContent = `⚠ ${message}`; },
+    onClose() { if (!state.done) $("livestatus").textContent = "⚠ connexion au serveur perdue"; },
+  };
+}
+
+/** After the reply: if the learner says nothing for the scenario's wait time, the silence becomes a wait turn
+ * (once per question, never while they are typing). */
+function liveTick(now) {
+  if (state.phase !== "gap" || state.done || link.busy) return;
+  if ($("say").value.trim() || document.activeElement === $("say") && $("say").value) { liveState.autoWaitAt = null; return; }
+  if (liveState.autoWaited) return;
+  liveState.autoWaitAt ??= now + link.hello.wait_turn_ms;
+  if (now >= liveState.autoWaitAt) { liveState.autoWaited = true; link.send({ type: "wait" }); }
+}
+
+if (live) {
+  const say = () => {
+    const text = $("say").value.trim();
+    if (text && link.send({ type: "say", text })) $("say").value = "";
+  };
+  $("send").onclick = say;
+  $("say").addEventListener("keydown", (e) => { if (e.key === "Enter") say(); });
+  $("say").addEventListener("input", () => { liveState.autoWaitAt = null; });
+  $("wait").onclick = () => { liveState.autoWaited = true; link.send({ type: "wait" }); };
+  $("end").onclick = () => link.send({ type: "end" });
+  if (link.hello.listen) {
+    new PushToTalk($("ptt"), (data) => link.send({ type: "audio", data }), (msg) => { $("livestatus").textContent = `⚠ ${msg}`; });
+  } else {
+    $("ptt").style.display = "none";
+  }
+  $("startbtn").textContent = `▶ Commencer l'entretien avec ${perf.child.name}`;
+  $("question").textContent = "Présentez-vous à l'enfant.";
+}

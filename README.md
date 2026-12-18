@@ -45,7 +45,7 @@ uv run nichd-sim play scenarios/s01_bagarre_parc.yaml --trainer --classifier llm
 
 En classification manuelle (par défaut), préfixez chaque énoncé par son type :
 `[inv] Dis-moi tout ce qui s'est passé.`, `[dir:d_pousse] Qui a poussé ?` (tapez `/aide`, `/unites`).
-Le classifieur raisonne par défaut (réflexion `medium`, le réglage le plus précis mesuré, ~13 s par question) ; `--classifier-think off` pour une démonstration fluide (~3 s). Options utiles : `--summary` (rédiger une synthèse confrontée aux faits), `--no-rephrase`
+Le classifieur répond d'abord sans réflexion et ne réfléchit (`low`) que sur les questions risquées (`cascade`, par défaut : κ 0,948, ~4 s par question en médiane, docs/evaluations/latence.md) ; `--classifier-think medium` réfléchit à chaque question, `off` jamais. Options utiles : `--summary` (rédiger une synthèse confrontée aux faits), `--no-rephrase`
 (retour sans reformulations LLM). Les journaux de session sont écrits dans `sessions/`.
 
 ```bash
@@ -55,6 +55,11 @@ uv run nichd-sim replay sessions/session_<id>.json
 uv run nichd-sim export sessions/session_<id>.json -o codage.csv
 # évaluer le classifieur sur le jeu de test du skill (kappa de Cohen)
 uv run nichd-sim eval-classifier -o docs/evaluations/rapport.md
+```
+
+```bash
+# parler à l'avatar de l'enfant dans le navigateur, au clavier ou au micro (voir avatar/README.md)
+uv run nichd-sim live scenarios/s08_violences_maison_secret.yaml --voice   # → http://127.0.0.1:8600/?live=1
 ```
 
 ### Mensonge, diction et voix (R&D, [ADR 0002](docs/adr/0002-mensonge-diction-voix.md))
@@ -96,6 +101,7 @@ uv run nichd-sim transcribe mon_enregistrement.wav
 | `scenarios/` | fiches de scénario (YAML), en attente de validation par un formateur — voir [docs/guide-scenarios.md](docs/guide-scenarios.md) et `nichd-sim check-scenario` |
 | `src/nichd_sim/session.py` | façade `Session`, unique point d'entrée (CLI, interface, tests) |
 | `src/nichd_sim/engine.py` | moteur de comportement déterministe (révélation, contamination, mensonge) |
+| `src/nichd_sim/live.py` | avatar en direct : un entretien par WebSocket (`nichd-sim live`), export rejouable |
 | `src/nichd_sim/delivery.py` | diction : hésitation à causes multiples, plan d'élocution |
 | `src/nichd_sim/voice/` | couche voix : port `Speaker`, rendu audio des plans d'élocution |
 | `src/nichd_sim/phases.py` | suivi des phases et écarts au protocole |

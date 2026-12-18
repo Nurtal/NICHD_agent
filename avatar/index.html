@@ -46,6 +46,12 @@
   button:disabled { opacity:.5; cursor:default; }
   button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
   #turnlabel { margin-left:auto; color:var(--muted); font-size:13px; white-space:nowrap; }
+  #livebar, #livestatus { display:none; }
+  body.live #livebar { display:flex; gap:6px; margin-top:8px; }
+  body.live #livestatus { display:block; color:var(--muted); font-size:13px; margin-top:4px; min-height:1.2em; }
+  #livebar input { flex:1; min-width:0; font:inherit; padding:6px 10px; border:1px solid var(--line); border-radius:8px; }
+  body.live #prev, body.live #next, body.live #play { display:none; }
+  body.live.mode-dev { --bottom-h:170px; }
   #start { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; background:rgba(238,241,245,.85); }
   #start button { font-size:20px; padding:12px 26px; }
   .note { font-size:12px; color:var(--muted); margin-top:6px; }
@@ -160,7 +166,16 @@
   </div>
   <div id="journal"></div>
 </div>
-<div id="bottom" class="panel"><div id="stage"></div><div id="subtitle"></div></div>
+<div id="bottom" class="panel"><div id="stage"></div><div id="subtitle"></div>
+  <div id="livebar">
+    <input id="say" type="text" placeholder="Votre question à l'enfant… (Entrée)" autocomplete="off">
+    <button id="send" class="primary">Dire</button>
+    <button id="ptt" title="Maintenir pour parler (micro)">🎤 Maintenir</button>
+    <button id="wait" title="Laisser un silence : l'enfant peut poursuivre">Attendre</button>
+    <button id="end" title="Terminer l'entretien et voir le bilan">Terminer</button>
+  </div>
+  <div id="livestatus"></div>
+</div>
 <div id="controls" class="panel">
   <button id="prev" title="Tour précédent">◀</button>
   <button id="play" class="primary" title="Lecture / pause">⏯</button>
