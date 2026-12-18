@@ -311,6 +311,49 @@ def avatar_cmd(args: argparse.Namespace) -> int:
     return 0
 
 
+def live_cmd(args: argparse.Namespace) -> int:
+    """Live avatar: the front (avatar/?live=1) and the WebSocket on one port, on localhost (lot L3)."""
+    import uvicorn
+
+    from nichd_sim.live import LiveRoom, create_app
+
+    try:
+        scenario = load_scenario(args.scenario)
+        rules = rule_settings(args.preset, scenario)
+    except (ScenarioError, RuleError) as e:
+        print(e, file=sys.stderr)
+        return 2
+    files = Path(args.output)
+    files.mkdir(parents=True, exist_ok=True)
+    speaker = listener = None
+    if args.voice:
+        from nichd_sim.voice import VoiceError, make_speaker, warm_up
+        from nichd_sim.voice.listener import WhisperListener
+
+        try:
+            speaker = make_speaker(args.speaker, scenario.child_profile)
+            listener = WhisperListener()
+            print("Chargement de la voix et de Whisper…", flush=True)
+            warm_up(speaker, listener)
+        except (VoiceError, ValueError) as e:
+            print(f"voix indisponible ({e}) : sans --voice, l'entretien se fait au clavier", file=sys.stderr)
+            return 2
+    classifier, realizer = build_classifier(args), build_realizer(args)
+    if hasattr(classifier, "warm_up"):
+        print("Chargement du modèle de langue…", flush=True)
+        classifier.warm_up()  # the LLM is loaded before the first question, not during it
+    seeds = iter(range(args.seed, args.seed + 10_000))
+
+    def make_room() -> LiveRoom:
+        session = Session(scenario, classifier, realizer, seed=next(seeds), rephraser=None, **rules)
+        return LiveRoom(session, files / f"live-{session.log.session_id}", speaker=speaker, listener=listener)
+
+    app = create_app(make_room, AVATAR_DIR, files)
+    print(f"Avatar en direct : http://127.0.0.1:{args.port}/?live=1  (Ctrl+C pour arrêter)", flush=True)
+    uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
+    return 0
+
+
 def transcribe_cmd(args: argparse.Namespace) -> int:
     from nichd_sim.voice import Audio, VoiceError
     from nichd_sim.voice.listener import WhisperListener
@@ -525,6 +568,23 @@ def main(argv: list[str] | None = None) -> int:
     av.add_argument("session", help="dossier produit par export-avatar")
     av.add_argument("--port", type=int, default=8600)
     av.set_defaults(func=avatar_cmd)
+
+    lv = sub.add_parser("live", help="avatar en direct : parler à l'enfant au clavier ou au micro (navigateur)")
+    lv.add_argument("scenario", help="fichier de scénario YAML")
+    lv.add_argument("--port", type=int, default=8600)
+    lv.add_argument("--voice", action="store_true", help="voix de l'enfant et micro (Whisper) ; sinon clavier et texte")
+    lv.add_argument("--speaker", default=None, help="voix de l'enfant (défaut : qwen, sinon kokoro, si installé)")
+    lv.add_argument("--classifier", default="llm", choices=["manual", "llm"])
+    lv.add_argument("--classifier-model", default=None)
+    lv.add_argument("--classifier-think", default=DEFAULT_CLASSIFIER_THINK)
+    lv.add_argument("--realizer", default="llm", choices=["template", "llm"])
+    lv.add_argument("--model", default=DEFAULT_MODEL)
+    lv.add_argument("--ollama-url", default=DEFAULT_URL)
+    lv.add_argument("--seed", type=int, default=0)
+    lv.add_argument("--preset", help="préréglage des règles du modèle (YAML)")
+    lv.add_argument("-o", "--output", default="avatar_sessions",
+                    help="dossier des entretiens (chacun dans live-<session>, rejouable avec nichd-sim avatar)")
+    lv.set_defaults(func=live_cmd)
 
     r = sub.add_parser("replay", help="rejouer une session depuis son journal, sans LLM")
     r.add_argument("log", help="journal JSON de session")

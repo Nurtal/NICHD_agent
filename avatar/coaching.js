@@ -36,6 +36,12 @@ export class CoachPanel {
     $("closedebrief").onclick = () => this.hideDebrief();
   }
 
+  /** Live mode: one more turn's follow-up entry (only the current turn is ever sent). */
+  addTurn(entry) {
+    this.data.turns.push(entry);
+    this.byTurn.set(entry.turn, entry);
+  }
+
   showCount(n) {
     const node = this.$("factsfound");
     const text = n == null ? "?" : String(n);
