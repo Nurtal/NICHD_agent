@@ -105,4 +105,12 @@ Mesure de référence du 2026-11-23 (`base`), avec les GPU presque libres (un au
   (pistes au lot L1 : préparer la réponse pendant la seconde passe, ou un modèle plus petit).
 - **Écoute à l'aveugle** (`experiments/voices/v2/listening/build_backend_listening.py`, version `l2-1`) : 10
   réponses réelles de Léo et d'Emma, rendues par toute la chaîne avec les deux backends et la même graine. Critère
-  d'acceptation : pas plus d'un point de naturel perdu. **En attente d'écoute.**
+  d'acceptation : pas plus d'un point de naturel perdu. **Tenu** (un auditeur, le 2026-12-18) :
+
+  | | Naturel | Fluidité | Préférée |
+  |---|---|---|---|
+  | qwen-tts seul (`reference`) | 4,3 | 4,5 | 4 / 10 |
+  | faster-qwen3-tts (`fast`) | 4,2 | 4,6 | 6 / 10 |
+
+  Les deux moteurs ont la même note sur 8 réponses sur 10, et ne diffèrent que d'un point sur les deux autres.
+  L'âge perçu est le même (6–8 ans). Détail : `experiments/voices/v2/listening/results_l2-1.md`.
