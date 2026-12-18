@@ -345,7 +345,7 @@ def converse_cmd(args: argparse.Namespace) -> int:
 
     import yaml
 
-    from nichd_sim.voice import Audio, VoiceError, make_speaker
+    from nichd_sim.voice import Audio, VoiceError, make_speaker, warm_up
     from nichd_sim.voice.conversation import VoiceConversation
     from nichd_sim.voice.listener import WhisperListener
 
@@ -364,6 +364,7 @@ def converse_cmd(args: argparse.Namespace) -> int:
         speaker = make_speaker(args.speaker, scenario.child_profile)
         interviewer = _interviewer_voice(speaker)
         listener = WhisperListener()
+        warm_up(speaker, listener)
         conv = VoiceConversation(session, speaker, listener)
         child = scenario.child_profile.name
         for i, turn in enumerate(spec["turns"], 1):
