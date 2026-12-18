@@ -77,6 +77,41 @@ const state = {
 };
 window.__avatar = state; // for automated screenshots and layout checks
 
+// One audio element for the whole interview, unlocked by the first click: Safari and Firefox only let an element
+// play sound if a click started it once; a new element per reply (started by the network, not a click) stays mute.
+const player = new Audio();
+let soundBlocked = false;
+
+function silentWav() {
+  const b = new DataView(new ArrayBuffer(46));
+  [..."RIFF"].forEach((c, i) => b.setUint8(i, c.charCodeAt(0)));
+  b.setUint32(4, 38, true);
+  [..."WAVEfmt "].forEach((c, i) => b.setUint8(8 + i, c.charCodeAt(0)));
+  b.setUint32(16, 16, true); b.setUint16(20, 1, true); b.setUint16(22, 1, true);
+  b.setUint32(24, 8000, true); b.setUint32(28, 16000, true); b.setUint16(32, 2, true); b.setUint16(34, 16, true);
+  [..."data"].forEach((c, i) => b.setUint8(36 + i, c.charCodeAt(0)));
+  b.setUint32(40, 2, true);
+  return URL.createObjectURL(new Blob([b], { type: "audio/wav" }));
+}
+
+/** Call from a click: plays a silent sound on the shared element, which may then play every reply. */
+function unlockAudio() {
+  player.src = silentWav();
+  return player.play().then(() => { soundBlocked = false; $("soundbtn").style.display = "none"; }).catch(() => {});
+}
+
+function playReply(url) {
+  player.src = url;
+  state.audio = player;
+  player.play().catch((e) => {
+    state.audio = null; // no sound: the internal clock still runs
+    if (e.name === "NotAllowedError") {
+      soundBlocked = true;
+      $("soundbtn").style.display = "";
+    }
+  });
+}
+
 function turn() { return perf.turns[state.index]; }
 function mapStep() { return state.phase === "question" ? 0 : state.phase === "reply" ? 1 : 2; }
 function mapOn() { return state.mode === "dev" && state.map && maps != null; }
@@ -152,8 +187,7 @@ function startReply() {
   else coach?.endReply(state.index);
   state.replies.push({ turn: t.turn, audio: t.audio, at: state.phaseStart });
   if (t.audio && state.frozenAt == null && !manual) {
-    state.audio = new Audio(`${base}${t.audio}`);
-    state.audio.play().catch(() => { state.audio = null; }); // no sound: the internal clock still runs
+    playReply(`${base}${t.audio}`);
   }
 }
 
@@ -227,12 +261,18 @@ $("play").onclick = () => {
   if (state.audio) state.playing ? state.audio.play() : state.audio.pause();
 };
 function begin() {
+  unlockAudio();
   $("start").style.display = "none";
   if (live) { $("say").focus(); return; }
   startTurn(state.index);
   if (params.get("debrief") === "1") coach?.showDebrief();
 }
 $("startbtn").onclick = begin;
+$("soundbtn").onclick = () => {
+  unlockAudio().then(() => { // replay the current reply from the start, with its sound
+    if (!soundBlocked && state.phase === "reply" && turn().audio) { state.phaseStart = clock(); playReply(`${base}${turn().audio}`); }
+  });
+};
 $("mapbtn").onclick = () => { state.map = !state.map; applyView(); };
 $("modebtn").onclick = () => {
   state.mode = state.mode === "dev" ? "user" : "dev";
